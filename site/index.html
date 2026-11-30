@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>MH US Returns</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>MH US Returns</h1>
+      <p class="sub" id="dataInfo">Loading data…</p>
+    </div>
+    <div class="top-actions">
+      <a class="btn" id="dlExcel" href="downloads/MH_US_Returns_Report.xlsx" download>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0L5 7m3 3 3-3M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Excel report
+      </a>
+      <button class="btn icon" id="themeBtn" title="Switch theme" aria-label="Switch theme">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <section class="filters" aria-label="Filters">
+    <div class="frow">
+      <div class="period">
+        <label class="fl">Period <span class="hint">(PO date)</span></label>
+        <div class="period-ctrls">
+          <select id="fromMonth" aria-label="From month"></select>
+          <span class="to">to</span>
+          <select id="toMonth" aria-label="To month"></select>
+        </div>
+        <div class="presets" id="presets"></div>
+      </div>
+      <div class="dims" id="dimFilters"></div>
+      <div class="measure">
+        <label class="fl">Measure</label>
+        <div class="seg" id="measureSeg" role="radiogroup" aria-label="Measure">
+          <button data-m="rate" role="radio" aria-checked="true" class="on">Return rate</button>
+          <button data-m="units" role="radio" aria-checked="false">Returned units</button>
+          <button data-m="amount" role="radio" aria-checked="false">Returns $</button>
+        </div>
+      </div>
+      <button class="btn ghost" id="resetBtn">Reset filters</button>
+    </div>
+  </section>
+
+  <main id="app">
+    <section class="kpis" id="kpis" aria-label="Key figures"></section>
+
+    <section class="grid">
+      <article class="card span-2">
+        <div class="card-h">
+          <div><h2>Trend by month</h2><p class="card-sub" data-sub="trend"></p></div>
+          <div class="card-tools">
+            <div class="seg small" id="splitSeg" aria-label="Split trend">
+              <button data-s="none" class="on">Total</button>
+              <button data-s="channel">By channel</button>
+              <button data-s="rtype">By return type</button>
+            </div>
+            <button class="tbl-toggle" data-chart="trend">Table</button>
+          </div>
+        </div>
+        <div class="chart-wrap tall"><canvas id="c-trend"></canvas></div>
+        <div class="table-wrap" id="t-trend" hidden></div>
+      </article>
+
+      <article class="card">
+        <div class="card-h">
+          <div><h2>Return type</h2><p class="card-sub">Share of returned units</p></div>
+        </div>
+        <div id="rtypeFig" class="segfig"></div>
+        <div class="mini-list" id="rtypeList"></div>
+      </article>
+
+      <article class="card">
+        <div class="card-h"><div><h2>By channel</h2><p class="card-sub" data-sub="bar"></p></div>
+          <button class="tbl-toggle" data-chart="channel">Table</button></div>
+        <div class="chart-wrap"><canvas id="c-channel"></canvas></div>
+        <div class="table-wrap" id="t-channel" hidden></div>
+      </article>
+
+      <article class="card">
+        <div class="card-h"><div><h2>By priority</h2><p class="card-sub" data-sub="bar"></p></div>
+          <button class="tbl-toggle" data-chart="priority">Table</button></div>
+        <div class="chart-wrap"><canvas id="c-priority"></canvas></div>
+        <div class="table-wrap" id="t-priority" hidden></div>
+      </article>
+
+      <article class="card">
+        <div class="card-h"><div><h2>By zone</h2><p class="card-sub" data-sub="bar"></p></div>
+          <button class="tbl-toggle" data-chart="zone">Table</button></div>
+        <div class="chart-wrap"><canvas id="c-zone"></canvas></div>
+        <div class="table-wrap" id="t-zone" hidden></div>
+      </article>
+
+      <article class="card span-half">
+        <div class="card-h"><div><h2>By category</h2><p class="card-sub" data-sub="cat"></p></div>
+          <button class="tbl-toggle" data-chart="category">Table</button></div>
+        <div class="chart-wrap xtall"><canvas id="c-category"></canvas></div>
+        <div class="table-wrap" id="t-category" hidden></div>
+      </article>
+
+      <article class="card span-half">
+        <div class="card-h"><div><h2>Return reasons</h2><p class="card-sub" data-sub="reason"></p></div>
+          <button class="tbl-toggle" data-chart="reason">Table</button></div>
+        <div class="chart-wrap xtall"><canvas id="c-reason"></canvas></div>
+        <div class="table-wrap" id="t-reason" hidden></div>
+      </article>
+
+      <article class="card span-3">
+        <div class="card-h">
+          <div><h2>SKUs</h2><p class="card-sub">Click a row for monthly trend, reasons and Wayfair incident photos</p></div>
+          <div class="card-tools">
+            <input type="search" id="skuSearch" placeholder="Search SKU, product or category" aria-label="Search SKUs">
+            <label class="minsold">Min. sold
+              <select id="minSold"><option value="0">Any</option><option value="10">10</option><option value="50" selected>50</option><option value="100">100</option><option value="500">500</option></select>
+            </label>
+            <button class="btn ghost" id="csvBtn">Download CSV</button>
+          </div>
+        </div>
+        <div class="sku-table-wrap"><table class="sku-table" id="skuTable"></table></div>
+        <div class="table-foot"><span id="skuCount"></span><button class="btn ghost" id="moreBtn">Show more</button></div>
+      </article>
+    </section>
+
+    <p class="foot-note">Return rate = returned units ÷ units sold for orders placed in the period (by PO date). Wayfair returns combine the incident and buyer-remorse files; sales are counted once. Return type and reason filters apply to returns only, so their rates show that slice's share of sales.</p>
+  </main>
+
+  <dialog id="skuDialog" aria-labelledby="dlgTitle">
+    <div class="dlg-h">
+      <div><h2 id="dlgTitle"></h2><p class="card-sub" id="dlgSub"></p></div>
+      <button class="btn icon" id="dlgClose" aria-label="Close">✕</button>
+    </div>
+    <div class="dlg-kpis" id="dlgKpis"></div>
+    <div class="dlg-grid">
+      <div><h3>Returned units by month</h3><div class="chart-wrap"><canvas id="c-sku-trend"></canvas></div></div>
+      <div><h3>Reasons</h3><div class="chart-wrap"><canvas id="c-sku-reason"></canvas></div></div>
+    </div>
+    <h3 class="photos-h">Wayfair incident photos <span class="card-sub" id="photoCount"></span></h3>
+    <div class="photos" id="photos"></div>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

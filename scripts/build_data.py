@@ -30,8 +30,9 @@ DEFAULT_SOURCE = os.environ.get("MH_RETURNS_SOURCE", "G:/My Drive/Dashboards/MH 
 
 # Fixed display orders
 CHANNEL_ORDER = ["Wayfair", "Amazon", "Overstock", "Home Depot", "Lowes", "Walmart"]
-PRIORITY_ORDER = ["High", "Mid", "Low", "New Launches", "Dead", "Unassigned"]
-RTYPE_ORDER = ["Incident", "Buyer remorse", "Unspecified"]
+# SKUs whose priority is NA/blank ("Unassigned") and returns typed "Unspecified" are excluded from every output.
+PRIORITY_ORDER = ["High", "Mid", "Low", "New Launches", "Dead"]
+RTYPE_ORDER = ["Incident", "Buyer remorse"]
 ZONE_ORDER = ["SouthEast", "Northeast", "MidWest", "California", "West", "SouthWest", "Canada", "Other"]
 REASON_ORDER = [
     "Damaged", "Defective / quality", "Missing parts", "Wrong item shipped",
@@ -261,8 +262,9 @@ def build_json(sales, rets, master, photo_counts, generated):
     channels = [c for c in CHANNEL_ORDER if c in set(sales["channel"]) | set(rets["channel"])]
     channels += sorted((set(sales["channel"]) | set(rets["channel"])) - set(channels))
     skus = sorted(set(sales["sku"]) | set(rets["sku"]))
-    cats = sorted(set(master["category"]) | {"Uncategorised"})
-    vendors = sorted(set(master["vendor"]) - {"Unknown"}, key=str.lower) + ["Unknown"]
+    used = master.loc[master.index.intersection(skus)]
+    cats = sorted(set(used["category"]))
+    vendors = sorted(set(used["vendor"]) - {"Unknown"}, key=str.lower) + (["Unknown"] if "Unknown" in set(used["vendor"]) else [])
     idx = lambda lst: {v: i for i, v in enumerate(lst)}  # noqa: E731
     mi, ci, si, zi, cti, pi = idx(months), idx(channels), idx(skus), idx(ZONE_ORDER), idx(cats), idx(PRIORITY_ORDER)
     ri, rti, vi = idx(REASON_ORDER), idx(RTYPE_ORDER), idx(vendors)
@@ -273,8 +275,8 @@ def build_json(sales, rets, master, photo_counts, generated):
             row = master.loc[s]
             sku_meta.append([s, cti[row["category"]], pi[row["priority"]], row["name"], photo_counts.get(s, 0),
                              vi[row["vendor"]]])
-        else:
-            sku_meta.append([s, cti["Uncategorised"], pi["Unassigned"], "", photo_counts.get(s, 0), vi["Unknown"]])
+        else:  # cannot happen: main() keeps only SKUs present in the master with a priority
+            raise ValueError(f"SKU {s} missing from SKU master")
 
     sg = sales.groupby(["month", "channel", "sku", "zone"], as_index=False)[["units", "sales"]].sum()
     sg = sg[(sg["units"] != 0) | (sg["sales"] != 0)]
@@ -474,6 +476,19 @@ def main():
     sales, rets = channel_frames(src, not a.no_cache)
     master = sku_master(src, not a.no_cache)
     ph, photo_df = photos(src)
+
+    # Keep only SKUs with an assigned priority, and drop "Unspecified" return types.
+    keep = set(master.index[master["priority"].isin(PRIORITY_ORDER)])
+    s_out, r_out = ~sales["sku"].isin(keep), ~rets["sku"].isin(keep)
+    r_uns = rets["rtype"] == "Unspecified"
+    log(f"excluded (priority NA/blank or SKU not in master): {sales.loc[s_out, 'sku'].nunique():,} SKUs, "
+        f"{sales.loc[s_out, 'units'].sum():,.0f} units sold, {rets.loc[r_out, 'units'].sum():,.0f} returned")
+    log(f"excluded (return type Unspecified): {rets.loc[r_uns & ~r_out, 'units'].sum():,.0f} returned units")
+    sales, rets = sales[~s_out], rets[~r_out & ~r_uns]
+    master = master[master["priority"].isin(PRIORITY_ORDER)]
+    ph = {k: v for k, v in ph.items() if k in keep}
+    if len(photo_df):
+        photo_df = photo_df[photo_df["sku"].isin(keep)]
     generated = datetime.now().strftime("%Y-%m-%d %H:%M")
 
     log(f"sales lines {len(sales):,}  units {sales['units'].sum():,.0f}  ${sales['sales'].sum():,.0f}")

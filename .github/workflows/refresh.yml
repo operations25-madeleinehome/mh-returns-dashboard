@@ -1,0 +1,70 @@
+name: Refresh dashboard
+
+# Click "Run workflow" on the Actions tab to rebuild the dashboard from the latest Excel files
+# in Google Drive (My Drive > Dashboards > MH Returns > US) and publish it to GitHub Pages.
+# It also runs when the dashboard code is pushed to main.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["scripts/**", "site/**", "requirements.txt", ".github/workflows/refresh.yml"]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Kolkata                                        # "refreshed" time shown on the site
+  DRIVE_SOURCE: "gdrive:Dashboards/MH Returns/US"         # source workbooks
+  DRIVE_REPORTS: "gdrive:Dashboards/MH Returns/Github/reports"  # full report with PO numbers goes back here
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python packages
+        run: pip install -r requirements.txt
+
+      - name: Install rclone
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
+
+      - name: Download Excel files from Google Drive
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          if [ -z "$RCLONE_CONF" ]; then echo "::error::Secret RCLONE_CONF is missing - see README"; exit 1; fi
+          mkdir -p ~/.config/rclone
+          printf '%s\n' "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
+          rclone copy "$DRIVE_SOURCE" source \
+            --filter '- ~$*' --filter '+ *.xlsx' --filter '+ */' --filter '- *' -v
+          find source -type f -printf '%TY-%Tm-%Td %TH:%TM  %8k KB  %p\n' | sort -k4
+
+      - name: Build dashboard data and Excel reports
+        run: python scripts/build_data.py --source source --no-cache
+
+      - name: Save full report (with PO numbers) back to Google Drive
+        run: rclone copy reports "$DRIVE_REPORTS" -v
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

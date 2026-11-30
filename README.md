@@ -1,44 +1,53 @@
-# MH US Returns dashboard (prototype)
+# MH US Returns dashboard
 
-A static web dashboard for US returns across Wayfair, Amazon, Overstock, Home Depot, Lowes and Walmart, built from the workbooks in `G:\My Drive\Dashboards\MH Returns\US`.
+Live site: https://operations25-madeleinehome.github.io/mh-returns-dashboard/
 
-## Refresh the data
+## Refresh the dashboard
 
-```powershell
-python scripts/build_data.py
-```
+1. Update the Excel files in Google Drive under **My Drive › Dashboards › MH Returns › US**.
+2. On GitHub, open **Actions › Refresh dashboard › Run workflow**.
 
-This reads the channel workbooks, the SKU priority master and the Wayfair photo report, then writes:
+The workflow takes about 3 minutes. It:
 
-- `site/data/dashboard.json`: compact data cubes that the page filters in the browser
-- `site/data/photos.json`: Wayfair incident photos grouped by SKU
-- `site/downloads/MH_US_Returns_Report.xlsx`: an Excel report with native charts (Summary sheet plus By Month, Channel, Priority, Category, Zone, Reason and SKU sheets)
+1. downloads the workbooks from Google Drive
+2. runs `scripts/build_data.py`
+3. publishes the site to GitHub Pages
+4. saves the full report with PO numbers (`MH_US_Returns_Report_Full.xlsx`) back to **Dashboards › MH Returns › Github › reports** in Drive
 
-The first run takes about 2 minutes. Later runs reuse `.cache/` for any file that hasn't changed. Pass `--source <folder>` or set `MH_RETURNS_SOURCE` to read from a different folder.
+The workflow also runs on every push of dashboard code to `main`.
 
-A **full report with PO numbers, comments and photo links** is also written to `reports/MH_US_Returns_Report_Full.xlsx`. It is git-ignored and never published.
+The generated data (`site/data`, `site/downloads`) is not stored in git. It's rebuilt on every run.
 
-## Publish to the website
+## Google Drive access (one-time setup)
 
-```powershell
-.\publish.ps1
-```
+The workflow reads Drive through [rclone](https://rclone.org). The repo secret **`RCLONE_CONF`** holds an rclone config with a remote named `gdrive`, which is authorised with the Google account that owns the files.
 
-This rebuilds the data, commits `site/` and pushes. The **Deploy dashboard** GitHub Action then republishes GitHub Pages in about a minute. The site is public, so the published data leaves out PO numbers, and `noindex` plus `robots.txt` keep it out of search engines.
-
-## View locally
+To create or renew it on a Windows PC:
 
 ```powershell
-python -m http.server 8765 --directory site
+winget install Rclone.Rclone
+```
+Open a new terminal, then authorise Google Drive. Your browser opens for sign-in:
+```powershell
+rclone config create gdrive drive scope=drive
+```
+Copy the config into the GitHub secret:
+```powershell
+Get-Content (rclone config file | Select-Object -Last 1) -Raw | gh secret set RCLONE_CONF -R operations25-madeleinehome/mh-returns-dashboard
 ```
 
-Then open http://localhost:8765.
-
-## Rules the data follows
+## Data rules
 
 - **Return rate:** returned units ÷ units sold, by PO month.
 - **Wayfair sales** come from the incident file. Its returns combine the incident file and the buyer-remorse file.
 - **Data end date:** the data stops at Wayfair's last PO month.
-- **SKUs** are normalised: spaces are removed and letters uppercased. For example, `MH- ST-107` becomes `MH-ST-107`.
-- **Raw return reasons** are mapped into 8 groups (`reason_group()` in the script).
-- **Return type:** Wayfair labels incident vs buyer remorse at source. Other channels are classified from the reason group.
+- **SKUs without a priority** (`NA` or blank in *SKU Details and Priority - 2025.xlsx*, Sheet1) are excluded everywhere.
+- **"Unspecified" return types** are excluded.
+- **PO numbers** never go to the public site. They appear only in the full report saved to Drive.
+
+## Run locally (optional)
+
+```powershell
+python scripts/build_data.py
+python -m http.server 8765 --directory site
+```

@@ -513,21 +513,21 @@
 
   function buildFilters() {
     const d = D.dims;
-    const opts = d.months.map((m, i) => `<option value="${i}">${fmtMonth(m)}</option>`).join('');
-    $('#fromMonth').innerHTML = opts; $('#toMonth').innerHTML = opts;
     $('#fromMonth').addEventListener('change', (e) => { S.from = +e.target.value; if (S.from > S.to) S.to = S.from; render(); });
     $('#toMonth').addEventListener('change', (e) => { S.to = +e.target.value; if (S.to < S.from) S.from = S.to; render(); });
 
+    // Year chips lock the month dropdowns to that year; "All time" / "Last 12 mo" open them to every month.
     const last = d.months.length - 1, lastYear = d.months[last].slice(0, 4);
-    const yearIdx = (y) => [d.months.findIndex((m) => m.startsWith(y)), d.months.map((m) => m.slice(0, 4)).lastIndexOf(y)];
+    const years = [...new Set(d.months.map((m) => m.slice(0, 4)))].reverse();
     const presets = [
-      ['All time', 0, last],
-      ['Last 12 mo', Math.max(0, last - 11), last],
-      [`${lastYear} YTD`, ...yearIdx(lastYear)],
-      ...[...new Set(d.months.map((m) => m.slice(0, 4)))].reverse().slice(1, 5).map((y) => [y, ...yearIdx(y)]),
+      { l: 'All time', a: 0, b: last },
+      { l: 'Last 12 mo', a: Math.max(0, last - 11), b: last },
+      ...years.slice(0, 5).map((y) => ({ l: y === lastYear ? `${y} YTD` : y, y, a: yearRange(y)[0], b: yearRange(y)[1] })),
     ];
-    $('#presets').innerHTML = presets.map(([l, a, b]) => `<button class="chip" data-a="${a}" data-b="${b}">${l}</button>`).join('');
-    $$('#presets .chip').forEach((c) => c.addEventListener('click', () => { S.from = +c.dataset.a; S.to = +c.dataset.b; render(); }));
+    $('#presets').innerHTML = presets.map((p) => `<button class="chip" data-a="${p.a}" data-b="${p.b}"${p.y ? ` data-y="${p.y}"` : ''}>${p.l}</button>`).join('');
+    $$('#presets .chip').forEach((c) => c.addEventListener('click', () => {
+      S.year = c.dataset.y || null; S.from = +c.dataset.a; S.to = +c.dataset.b; render();
+    }));
 
     const dims = $('#dimFilters');
     dims.append(
@@ -535,8 +535,6 @@
       multiSelect('categories', 'Category', d.categories, { search: true }),
       multiSelect('priorities', 'Priority', d.priorities),
       multiSelect('rtypes', 'Return type', d.rtypes),
-      multiSelect('reasons', 'Reason', d.reasons),
-      multiSelect('zones', 'Zone', d.zones),
     );
     document.addEventListener('click', () => $$('.ms.open').forEach((m) => m.classList.remove('open')));
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $$('.ms.open').forEach((m) => m.classList.remove('open')); });
@@ -556,7 +554,7 @@
     }));
     $('#resetBtn').addEventListener('click', () => {
       $$('.ms', dims).forEach((m) => m._reset());
-      S.from = Math.max(0, last - 11); S.to = last; render();
+      S.year = null; S.from = Math.max(0, last - 11); S.to = last; render();
     });
 
     // SKU table events
@@ -599,9 +597,28 @@
   }
 
   // ---------------------------------------------------------------- main render
-  function render() {
+  function yearRange(y) {
+    const m = D.dims.months;
+    return [m.findIndex((x) => x.startsWith(y)), m.map((x) => x.slice(0, 4)).lastIndexOf(y)];
+  }
+
+  /** Month dropdowns list only the selected year's months (or every month when no year is chosen). */
+  function syncPeriodControls() {
+    const key = S.year || 'all';
+    if (S._monthOpts !== key) {
+      const opts = D.dims.months.map((m, i) => [m, i]).filter(([m]) => !S.year || m.startsWith(S.year))
+        .map(([m, i]) => `<option value="${i}">${fmtMonth(m)}</option>`).join('');
+      $('#fromMonth').innerHTML = opts; $('#toMonth').innerHTML = opts;
+      S._monthOpts = key;
+    }
     $('#fromMonth').value = S.from; $('#toMonth').value = S.to;
-    $$('#presets .chip').forEach((c) => c.classList.toggle('on', +c.dataset.a === S.from && +c.dataset.b === S.to));
+    $$('#presets .chip').forEach((c) => c.classList.toggle('on', c.dataset.y
+      ? c.dataset.y === S.year
+      : !S.year && +c.dataset.a === S.from && +c.dataset.b === S.to));
+  }
+
+  function render() {
+    syncPeriodControls();
     chartDefaults();
     const A = aggregate(S.from, S.to, { full: true });
     renderKpis(A);
@@ -625,7 +642,7 @@
     D.dims.skus.forEach((s, i) => { skuCat[i] = s[1]; skuPri[i] = s[2]; });
     $('#dataInfo').textContent = `PO dates ${fmtMonth(D.meta.first_month)} – ${fmtMonth(D.meta.last_month)} · ${D.dims.channels.length} channels · refreshed ${D.generated}`;
     const last = D.dims.months.length - 1;
-    S.from = Math.max(0, last - 11); S.to = last;
+    S.year = null; S.from = Math.max(0, last - 11); S.to = last;
     buildFilters();
     render();
   }

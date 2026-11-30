@@ -222,6 +222,7 @@ def sku_master(src, use_cache):
         "category": m["Category"].map(fix_text).replace("", "Uncategorised"),
         "priority": m["Priority"].map(fix_text),
         "name": m["Listing Name"].map(fix_text) if "Listing Name" in m.columns else "",
+        "vendor": m["Vendor"].map(fix_text).replace("", "Unknown") if "Vendor" in m.columns else "Unknown",
     })
     out.loc[~out["priority"].isin(PRIORITY_ORDER), "priority"] = "Unassigned"
     out = out[out["sku"] != ""].drop_duplicates("sku")
@@ -261,17 +262,19 @@ def build_json(sales, rets, master, photo_counts, generated):
     channels += sorted((set(sales["channel"]) | set(rets["channel"])) - set(channels))
     skus = sorted(set(sales["sku"]) | set(rets["sku"]))
     cats = sorted(set(master["category"]) | {"Uncategorised"})
+    vendors = sorted(set(master["vendor"]) - {"Unknown"}, key=str.lower) + ["Unknown"]
     idx = lambda lst: {v: i for i, v in enumerate(lst)}  # noqa: E731
     mi, ci, si, zi, cti, pi = idx(months), idx(channels), idx(skus), idx(ZONE_ORDER), idx(cats), idx(PRIORITY_ORDER)
-    ri, rti = idx(REASON_ORDER), idx(RTYPE_ORDER)
+    ri, rti, vi = idx(REASON_ORDER), idx(RTYPE_ORDER), idx(vendors)
 
     sku_meta = []
     for s in skus:
         if s in master.index:
             row = master.loc[s]
-            sku_meta.append([s, cti[row["category"]], pi[row["priority"]], row["name"], photo_counts.get(s, 0)])
+            sku_meta.append([s, cti[row["category"]], pi[row["priority"]], row["name"], photo_counts.get(s, 0),
+                             vi[row["vendor"]]])
         else:
-            sku_meta.append([s, cti["Uncategorised"], pi["Unassigned"], "", photo_counts.get(s, 0)])
+            sku_meta.append([s, cti["Uncategorised"], pi["Unassigned"], "", photo_counts.get(s, 0), vi["Unknown"]])
 
     sg = sales.groupby(["month", "channel", "sku", "zone"], as_index=False)[["units", "sales"]].sum()
     sg = sg[(sg["units"] != 0) | (sg["sales"] != 0)]
@@ -292,8 +295,8 @@ def build_json(sales, rets, master, photo_counts, generated):
         },
         "dims": {
             "months": months, "channels": channels, "zones": ZONE_ORDER, "categories": cats,
-            "priorities": PRIORITY_ORDER, "reasons": REASON_ORDER, "rtypes": RTYPE_ORDER,
-            "skus": sku_meta,  # [sku, catIdx, priIdx, name, photoCount]
+            "priorities": PRIORITY_ORDER, "reasons": REASON_ORDER, "rtypes": RTYPE_ORDER, "vendors": vendors,
+            "skus": sku_meta,  # [sku, catIdx, priIdx, name, photoCount, vendorIdx]
         },
         "sales": sales_rows,     # [month, channel, sku, zone, units, sales]
         "returns": ret_rows,     # [month, channel, sku, zone, rtype, reason, units, amount]
@@ -306,6 +309,7 @@ def build_excel(sales, rets, master, path, generated, photo_df=None, full=False)
         df = df.copy()
         df["category"] = df["sku"].map(master["category"]).fillna("Uncategorised")
         df["priority"] = df["sku"].map(master["priority"]).fillna("Unassigned")
+        df["vendor"] = df["sku"].map(master["vendor"]).fillna("Unknown")
         return df
 
     s, r = enrich(sales), enrich(rets)
@@ -325,12 +329,14 @@ def build_excel(sales, rets, master, path, generated, photo_df=None, full=False)
     by_priority = summary("priority", PRIORITY_ORDER)
     by_cat = summary("category").sort_values("ret_units", ascending=False)
     by_zone = summary("zone", ZONE_ORDER)
+    by_vendor = summary("vendor").sort_values("ret_units", ascending=False)
     by_reason = r.groupby("reason")[["units", "amount"]].sum().reindex(REASON_ORDER).fillna(0).reset_index()
     by_reason["share"] = by_reason["units"] / max(by_reason["units"].sum(), 1)
     sku_t = summary("sku")
     sku_t["category"] = sku_t["sku"].map(master["category"]).fillna("Uncategorised")
     sku_t["priority"] = sku_t["sku"].map(master["priority"]).fillna("Unassigned")
     sku_t["name"] = sku_t["sku"].map(master["name"]).fillna("")
+    sku_t["vendor"] = sku_t["sku"].map(master["vendor"]).fillna("Unknown")
     top_reason = r.groupby(["sku", "reason"])["units"].sum().reset_index().sort_values("units", ascending=False) \
         .drop_duplicates("sku").set_index("sku")["reason"]
     sku_t["top_reason"] = sku_t["sku"].map(top_reason).fillna("")
@@ -401,11 +407,12 @@ def build_excel(sales, rets, master, path, generated, photo_df=None, full=False)
         write_table(by_priority, "By Priority", [("priority", "Priority", None, 14)] + std)
         write_table(by_cat, "By Category", [("category", "Category", None, 34)] + std)
         write_table(by_zone, "By Zone", [("zone", "Zone", None, 14)] + std)
+        write_table(by_vendor, "By Vendor", [("vendor", "Vendor", None, 24)] + std)
         write_table(by_reason, "By Reason", [("reason", "Reason group", None, 26), ("units", "Returned units", "int", 15),
                                               ("amount", "Returns $", "usd", 13), ("share", "Share of returns", "pct", 16)])
         write_table(sku_t, "By SKU", [("sku", "SKU", None, 18), ("name", "Product", None, 40),
                                       ("category", "Category", None, 26), ("priority", "Priority", None, 12),
-                                      ("top_reason", "Top reason", None, 22)] + std)
+                                      ("vendor", "Vendor", None, 18), ("top_reason", "Top reason", None, 22)] + std)
         if full:
             lines = r.copy()
             lines["name"] = lines["sku"].map(master["name"]).fillna("")
@@ -414,7 +421,8 @@ def build_excel(sales, rets, master, path, generated, photo_df=None, full=False)
             write_table(lines, "Return Lines", [
                 ("channel", "Channel", None, 12), ("po", "PO Number", None, 22), ("po_date", "PO Date", None, 11),
                 ("sku", "SKU", None, 18), ("name", "Product", None, 36), ("category", "Category", None, 24),
-                ("priority", "Priority", None, 11), ("zone", "Zone", None, 11), ("rtype", "Return type", None, 14),
+                ("priority", "Priority", None, 11), ("vendor", "Vendor", None, 16), ("zone", "Zone", None, 11),
+                ("rtype", "Return type", None, 14),
                 ("reason", "Reason group", None, 22), ("reason_raw", "Reason (as reported)", None, 34),
                 ("units", "Returned units", "int", 14), ("amount", "Returns $", "usd", 12),
                 ("comment", "Comment", None, 60)])

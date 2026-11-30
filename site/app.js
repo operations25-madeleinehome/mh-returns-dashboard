@@ -7,10 +7,10 @@
 
   let D = null;          // dashboard.json
   let PH = null;         // photos.json (lazy)
-  let skuCat, skuPri;    // Int16Array per SKU index
+  let skuCat, skuPri, skuVen;  // Int16Array per SKU index
   const S = {
     from: 0, to: 0, measure: 'rate', split: 'none',
-    f: { channels: null, categories: null, priorities: null, rtypes: null, reasons: null, zones: null },
+    f: { channels: null, categories: null, priorities: null, vendors: null, rtypes: null, reasons: null, zones: null },
     sku: { sort: 'ru', asc: false, q: '', min: 50, limit: 25 },
   };
   const charts = {};
@@ -51,10 +51,12 @@
   // ---------------------------------------------------------------- aggregation
   const blank = () => ({ u: 0, s: 0, ru: 0, ra: 0 });
   function skuPassArray() {
-    const { categories: c, priorities: p } = S.f;
-    if (!c && !p) return null;
+    const { categories: c, priorities: p, vendors: v } = S.f;
+    if (!c && !p && !v) return null;
     const n = D.dims.skus.length, arr = new Uint8Array(n);
-    for (let i = 0; i < n; i++) arr[i] = (!c || c.has(skuCat[i])) && (!p || p.has(skuPri[i])) ? 1 : 0;
+    for (let i = 0; i < n; i++) {
+      arr[i] = (!c || c.has(skuCat[i])) && (!p || p.has(skuPri[i])) && (!v || v.has(skuVen[i])) ? 1 : 0;
+    }
     return arr;
   }
 
@@ -363,6 +365,7 @@
   // ---------------------------------------------------------------- render: SKU table
   const SKU_COLS = [
     { k: 'sku', h: 'SKU' }, { k: 'name', h: 'Product' }, { k: 'cat', h: 'Category' }, { k: 'pri', h: 'Priority' },
+    { k: 'ven', h: 'Vendor' },
     { k: 'u', h: 'Sold', n: true }, { k: 'ru', h: 'Returned', n: true }, { k: 'rate', h: 'Return rate', n: true },
     { k: 'ra', h: 'Returns $', n: true }, { k: 'reason', h: 'Top reason' }, { k: 'ph', h: 'Photos', n: true },
   ];
@@ -373,11 +376,11 @@
       const a = A.sku[k];
       if (!a.u && !a.ru) return;
       if (a.u < S.sku.min) return;
-      const cat = d.categories[meta[1]], pri = d.priorities[meta[2]], name = meta[3] || '';
-      if (q && !(`${meta[0]} ${name} ${cat}`.toLowerCase().includes(q))) return;
+      const cat = d.categories[meta[1]], pri = d.priorities[meta[2]], name = meta[3] || '', ven = d.vendors[meta[5]];
+      if (q && !(`${meta[0]} ${name} ${cat} ${ven}`.toLowerCase().includes(q))) return;
       let best = -1, bv = 0;
       for (let r = 0; r < nr; r++) { const v = A.skuReason[k * nr + r]; if (v > bv) { bv = v; best = r; } }
-      rows.push({ k, sku: meta[0], name, cat, pri, u: a.u, s: a.s, ru: a.ru, ra: a.ra, rate: a.u ? a.ru / a.u : 0, reason: best >= 0 ? d.reasons[best] : '', ph: meta[4] });
+      rows.push({ k, sku: meta[0], name, cat, pri, ven, u: a.u, s: a.s, ru: a.ru, ra: a.ra, rate: a.u ? a.ru / a.u : 0, reason: best >= 0 ? d.reasons[best] : '', ph: meta[4] });
     });
     const { sort, asc } = S.sku, dir = asc ? 1 : -1;
     rows.sort((p, q2) => {
@@ -395,7 +398,7 @@
     const head = `<thead><tr>${SKU_COLS.map((c) => `<th data-k="${c.k}" class="${c.n ? 'n' : ''} ${S.sku.sort === c.k ? 'sorted' + (S.sku.asc ? ' asc' : '') : ''}">${c.h}</th>`).join('')}</tr></thead>`;
     const body = rows.slice(0, S.sku.limit).map((r) => `<tr data-k="${r.k}" tabindex="0">
       <td class="sku">${esc(r.sku)}</td><td class="name" title="${esc(r.name)}">${esc(r.name)}</td>
-      <td>${esc(r.cat)}</td><td><span class="pill">${esc(r.pri)}</span></td>
+      <td>${esc(r.cat)}</td><td><span class="pill">${esc(r.pri)}</span></td><td>${esc(r.ven)}</td>
       <td class="n">${fmtInt(r.u)}</td><td class="n">${fmtInt(r.ru)}</td>
       <td class="n"><span class="ratebar"><i style="width:${Math.round(48 * r.rate / maxRate)}px"></i>${pct(r.rate)}</span></td>
       <td class="n">${moneyFull(r.ra)}</td><td>${esc(r.reason)}</td><td class="n">${r.ph ? fmtInt(r.ph) : ''}</td></tr>`).join('');
@@ -406,9 +409,9 @@
 
   function downloadCsv() {
     if (!lastAgg) return;
-    const cols = ['SKU', 'Product', 'Category', 'Priority', 'Units sold', 'Sales', 'Returned units', 'Returns $', 'Return rate', 'Top reason', 'Wayfair photos'];
+    const cols = ['SKU', 'Product', 'Category', 'Priority', 'Vendor', 'Units sold', 'Sales', 'Returned units', 'Returns $', 'Return rate', 'Top reason', 'Wayfair photos'];
     const q = (v) => `"${String(v).replace(/"/g, '""')}"`;
-    const lines = [cols.map(q).join(',')].concat(lastAgg.rows.map((r) => [r.sku, r.name, r.cat, r.pri, r.u, r.s.toFixed(2), r.ru, r.ra.toFixed(2), (r.rate * 100).toFixed(2) + '%', r.reason, r.ph].map(q).join(',')));
+    const lines = [cols.map(q).join(',')].concat(lastAgg.rows.map((r) => [r.sku, r.name, r.cat, r.pri, r.ven, r.u, r.s.toFixed(2), r.ru, r.ra.toFixed(2), (r.rate * 100).toFixed(2) + '%', r.reason, r.ph].map(q).join(',')));
     const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -423,7 +426,7 @@
     const A = aggregate(S.from, S.to, { sku: k });
     const t = A.tot;
     $('#dlgTitle').textContent = meta[0];
-    $('#dlgSub').textContent = [meta[3], d.categories[meta[1]], `Priority: ${d.priorities[meta[2]]}`].filter(Boolean).join(' · ');
+    $('#dlgSub').textContent = [meta[3], d.categories[meta[1]], `Priority: ${d.priorities[meta[2]]}`, `Vendor: ${d.vendors[meta[5]]}`].filter(Boolean).join(' · ');
     $('#dlgKpis').innerHTML = [
       ['Units sold', fmtInt(t.u)], ['Returned units', fmtInt(t.ru)], ['Return rate', pct(t.u ? t.ru / t.u : null)], ['Returns $', moneyFull(t.ra)],
     ].map(([l, v]) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('');
@@ -534,6 +537,7 @@
       multiSelect('channels', 'Channel', d.channels),
       multiSelect('categories', 'Category', d.categories, { search: true }),
       multiSelect('priorities', 'Priority', d.priorities),
+      multiSelect('vendors', 'Vendor', d.vendors, { search: true }),
       multiSelect('rtypes', 'Return type', d.rtypes),
     );
     document.addEventListener('click', () => $$('.ms.open').forEach((m) => m.classList.remove('open')));
@@ -566,7 +570,7 @@
       const th = e.target.closest('th');
       if (th) {
         const k = th.dataset.k;
-        if (S.sku.sort === k) S.sku.asc = !S.sku.asc; else { S.sku.sort = k; S.sku.asc = ['sku', 'name', 'cat', 'pri', 'reason'].includes(k); }
+        if (S.sku.sort === k) S.sku.asc = !S.sku.asc; else { S.sku.sort = k; S.sku.asc = ['sku', 'name', 'cat', 'pri', 'ven', 'reason'].includes(k); }
         renderSkuTable(lastAgg.A); return;
       }
       const tr = e.target.closest('tbody tr[data-k]');
@@ -638,8 +642,8 @@
       return;
     }
     const n = D.dims.skus.length;
-    skuCat = new Int16Array(n); skuPri = new Int16Array(n);
-    D.dims.skus.forEach((s, i) => { skuCat[i] = s[1]; skuPri[i] = s[2]; });
+    skuCat = new Int16Array(n); skuPri = new Int16Array(n); skuVen = new Int16Array(n);
+    D.dims.skus.forEach((s, i) => { skuCat[i] = s[1]; skuPri[i] = s[2]; skuVen[i] = s[5]; });
     $('#dataInfo').textContent = `PO dates ${fmtMonth(D.meta.first_month)} – ${fmtMonth(D.meta.last_month)} · ${D.dims.channels.length} channels · refreshed ${D.generated}`;
     const last = D.dims.months.length - 1;
     S.year = null; S.from = Math.max(0, last - 11); S.to = last;
